@@ -24,6 +24,12 @@ function localBroadcast(id, event) {
   const message = JSON.stringify(event)
   for (const socket of rooms.get(id) || []) {
     if (socket.readyState !== WebSocket.OPEN) continue
+    // Redis can deliver a ball after replay already sent it to this fan.
+    // Commentary uses the same seq, so deduplicate only ball events.
+    if (event.type === 'ball') {
+      if (event.seq <= socket.lastBallSeq) continue
+      socket.lastBallSeq = event.seq
+    }
     if (socket.bufferedAmount > 1024 * 1024) socket.terminate()
     else socket.send(message)
   }
@@ -81,6 +87,7 @@ function attach(server) {
         if (page.length < 500) break
       }
       if (socket.readyState !== WebSocket.OPEN) return
+      socket.lastBallSeq = since
       if (!rooms.has(matchId)) rooms.set(matchId, new Set())
       rooms.get(matchId).add(socket)
     }).catch(() => socket.close(1011, 'Replay failed'))
