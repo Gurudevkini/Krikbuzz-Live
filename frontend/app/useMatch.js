@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react'
 
-const api = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000').replace(/\/$/, '')
+// Render export and API share the same host. Vercel has explicit public URLs.
+const defaultApi = typeof window !== 'undefined' && process.env.NODE_ENV === 'production'
+  ? window.location.origin : 'http://localhost:4000'
+const api = (process.env.NEXT_PUBLIC_API_URL || defaultApi).replace(/\/$/, '')
 const ws = (process.env.NEXT_PUBLIC_WS_URL || api.replace(/^http/, 'ws')).replace(/\/$/, '')
 export const match = '/matches/demo'
 
