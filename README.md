@@ -2,6 +2,39 @@
 
 India vs Australia in a continuously simulated T20. The match ID is `demo`. The score is simulated, and the win percentage is a simple illustration.
 
+## Live links and reviewer access
+
+- [Match centre](https://krikbuzz-live-swart-alpha.vercel.app/)
+- [Backend health](https://krikbuzz-live-api-iexb.onrender.com/api/health) · [Matches](https://krikbuzz-live-api-iexb.onrender.com/api/matches)
+- WebSocket example: `wss://krikbuzz-live-api-iexb.onrender.com/ws?matchId=demo&since=0`
+- [Architecture diagram, models and trade-offs](ARCHITECTURE.md)
+
+### Test logins
+
+Guest access is open. For fan access, use **Log in → New here? Sign up** with a unique test email and a password you use only for this demo. Log out and sign back in with those same details. No email verification is required. The contract test creates its own unique fan. For admin testing, set ADMIN_EMAIL and ADMIN_PASSWORD in a private local backend environment before starting the service. Admin credentials are never published. An anonymous simulation request returns 401 and an authenticated fan gets 403.
+
+### Feature status
+
+| Requirement | Implementation and verification |
+| --- | --- |
+| M1 Auth | JWT, bcryptjs and server role checks. Local signup, login, 401 and 403 tests passed. Hosted admin credentials were not tested. |
+| M2 Live feed | Persistent sequence, runs, wickets and overs. Production displayed changing deliveries and an innings summary. |
+| M3 Real time | 50 clients on the Render socket received five common consecutive deliveries. A ten-second reconnect replayed all missed deliveries. Absolute server-to-client latency was not measured. |
+| M4 Predictions | Server locks, distinct cycle keys, 10/3/0 settlement and leaderboard. Tested locally. |
+| M5 Chat | Persisted messages, rate limit, blocklist and optional Groq classification. Local fallback paths tested. |
+| M6 AI | Async commentary for watched matches, grounded Ask and templates. Production returned the current score and refused a weather question. The model is not called when nobody is watching. |
+| M7 UX | 390px mobile view checked, plus skeleton, empty, error and keyboard controls. Full assistive technology coverage not tested. |
+| G1 and G2 | Redis pub/sub code present. Two-instance operation remains unverified. Three highlights appeared live. |
+| Bonus | Voice Ask and in-page wicket notifications on supported browsers. Permission-dependent paths need a real-device check. No offline PWA or background push. |
+
+### AI usage log
+
+| Work | AI assistance | Verification and boundary |
+| --- | --- | --- |
+| Implementation | ChatGPT/Codex generated substantial backend and frontend code, tests, deployment setup and documentation. | Local PostgreSQL, build, browser and socket tests checked the generated behavior. Reviewers can reproduce checks below. |
+| Runtime | Groq drafts commentary and highlights, classifies chat, and formats computed match facts. | Scores, wickets, player totals, prediction points, permissions and sequences are determined in code. Groq is optional and has a five-second timeout. |
+| Audit | AI reviewed the public repository and live app and prepared documentation and build fixes. | The audit caught a missing Redis lockfile entry and a split URL issue. A local check is distinct from production verification. |
+
 ## Start locally
 
 Use Node 24 and npm. The frontend and backend are independent packages. Start in the repository root. Never commit a real environment file.
@@ -60,6 +93,10 @@ node test/contract.js
 ```
 
 For the isolated scoring and event test, use a disposable PostgreSQL database with the schema applied, leave Groq disabled, and run `node test/live.js` inside backend. It creates a separate match and fan and removes its fixtures. For test results from this workspace see [PROOF.md](PROOF.md).
+
+### 50-client delivery smoke test
+
+In backend run `node test/fans.js` against your local server or set BASE_URL to your own backend origin. Use only on a system you control. This opens 50 connections, observes five common balls, keeps one reference connection online and reconnects a second after ten seconds. Arrival spread compares the first and last receiving socket. It cannot prove absolute latency because the ball payload lacks a server commit timestamp.
 
 ## How the code fits together
 
@@ -123,8 +160,26 @@ git push -u origin main
 Use an empty Neon database or branch and apply the schema once using the local `npm run db:push` command above. For ongoing production schema changes use reviewed migrations. Use the same database for the running service. The [Neon connection guide](https://neon.com/docs/connect/choose-connection) covers direct and pooled connections.
 
 1. In [Render](https://dashboard.render.com/), create a Node web service from the repository. Set root directory to `backend`, build command to `npm ci` and start command to `npm start`. Postinstall generates Prisma Client.
-2. Set `NODE_ENV=production`, `NODE_VERSION=24`, `DATABASE_URL`, `JWT_SECRET`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, and optionally `GROQ_API_KEY` and `GROQ_MODEL`. Use Render's supplied PORT. Configure health path `/api/health`.
+2. Set `NODE_ENV=production`, `NODE_VERSION=24`, `DATABASE_URL`, `JWT_SECRET`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, and optionally `GROQ_API_KEY`, `GROQ_MODEL` and a read-write TLS `REDIS_URL` for pub/sub. Use Render's supplied PORT. Configure health path `/api/health`.
 3. Use one always-on instance for continuous simulation. A sleeping instance pauses the timer. Copy the HTTPS origin and run the hosted contract command above. See [Render web services](https://render.com/docs/web-services).
+
+### Single-origin Render build
+
+To serve the page, API and WebSocket from one link, set the Render root to the repository root (clear the Root Directory field). Keep the same private backend environment. Do not set NEXT_PUBLIC_API_URL or NEXT_PUBLIC_WS_URL on this service. The exported page defaults to its own origin. The frontend on Vercel keeps its explicit URLs.
+
+Build command:
+
+```sh
+cd backend && npm ci && npx prisma db push && cd ../frontend && npm ci && EXPORT_FOR_RENDER=1 npm run build
+```
+
+Start command:
+
+```sh
+cd backend && npm start
+```
+
+Check that / loads the page, /api/health returns JSON, and /ws receives balls. Use the 50-client smoke test above for delivery and reconnect checks.
 
 ### Vercel
 
@@ -145,5 +200,5 @@ The current design runs in one process. No 100k load test has been performed.
 1. Elect one simulator writer per match. Commit balls and an outbox record together. Stream ordered records keyed by match to multiple WebSocket gateways.
 2. Each gateway fans out once per room. Buffer live records while replaying to a known high-water mark, then drain higher sequences and deduplicate. Bound client buffers and disconnect slow consumers with cursor recovery.
 3. Cache recent score snapshots and crowd counts. Use pooled database connections, an indexed replay table and archival partitions. Aggregate scores incrementally and serve a cached top list.
-4. Move rate limits and presence to Redis. Run commentary once per watched ball in a worker with a spending cap. Keep Ask isolated from delivery.
+4. Extend Redis usage to shared rate limits and presence. Run commentary once per watched ball in a worker with a spending cap. Keep Ask isolated from delivery.
 5. Load-test reconnect storms and track p95 delivery latency, queue depth, socket memory and database lag. Review token storage, origin policy and abuse controls before public production use.
