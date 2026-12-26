@@ -8,6 +8,8 @@ const app = express()
 app.use(require('cors')())
 app.use(express.json())
 app.use('/api', require('./routes'))
+// Only expose Next's public export. The source tree and .env stay private.
+app.use(express.static(require('node:path').join(__dirname, '../../frontend/out')))
 app.use((req, res) => res.status(404).json({ error: 'Not found' }))
 app.use((err, req, res, next) => {
   if (err.code === 'P2002') return res.status(409).json({ error: 'Already exists' })
