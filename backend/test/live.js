@@ -6,7 +6,7 @@ const { once } = require('node:events')
 const WebSocket = require('ws')
 const app = require('../src/index')
 const db = require('../src/db')
-const { attach } = require('../src/wsHub')
+const { attach, broadcast } = require('../src/wsHub')
 const { points, simulate } = require('../src/simulator')
 const id = crypto.randomUUID()
 
@@ -48,6 +48,19 @@ async function run() {
     assert.equal(events.find(e => e.type === 'leaderboard').leaderboard[0].points, expected)
     assert.equal(events.find(e => e.type === 'chat').text, 'Good game')
     assert.ok(events.findIndex(e => e.type === 'commentary' && e.seq === 6) > events.findIndex(e => e.type === 'ball' && e.seq === 6))
+    // Reconnect after ball 5. Replay sends 6, then mimic a late Redis echo.
+    socket.close()
+    await once(socket, 'close')
+    const replay = []
+    socket = new WebSocket(base.replace('http', 'ws') + '/ws?matchId=' + id + '&since=5')
+    socket.on('message', data => replay.push(JSON.parse(data)))
+    await once(socket, 'message')
+    const next = once(socket, 'message')
+    broadcast(id, balls[5])
+    broadcast(id, { type: 'commentary', seq: 6, commentary: 'Updated line' })
+    await next
+    assert.deepEqual(replay.map(e => [e.type, e.seq]), [['ball', 6], ['commentary', 6]])
+    console.log('PASS replay suppresses a delayed ball but keeps commentary')
     console.log('PASS six concurrent deliveries, chat, commentary, leaderboard. Runs', total, 'points', expected)
   } finally {
     socket?.terminate()
